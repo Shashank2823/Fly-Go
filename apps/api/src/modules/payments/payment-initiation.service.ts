@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { AuthenticatedUser } from '../../common/auth/authenticated-user';
 import { AppError } from '../../common/errors/app-error';
 import { toMoney } from '../../common/money/money';
@@ -15,7 +15,7 @@ import {
 import { OutboxService } from '../outbox/outbox.service';
 import type { PaymentStatusDto } from './dto/payment.dto';
 import { PaymentsRepository } from './payments.repository';
-import { PAYMENT_PROVIDER_NAME } from './payments.constants';
+import { PAYMENT_PROVIDER, type PaymentProvider } from './providers/payment-provider';
 
 /** Minimum hold time left when a payment starts, so it can't expire mid-request. */
 const HOLD_SAFETY_MS = 15_000;
@@ -37,6 +37,7 @@ export class PaymentInitiationService {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly config: AppConfig,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
   ) {}
 
   async initiate(
@@ -123,7 +124,7 @@ export class PaymentInitiationService {
         const payment = await tx.payment.create({
           data: {
             bookingId: booking.id,
-            provider: PAYMENT_PROVIDER_NAME,
+            provider: this.provider.name,
             amountMinor: locked.total_minor,
             currency: locked.currency,
             idempotencyKey,
@@ -180,10 +181,13 @@ export class PaymentInitiationService {
         currency: string;
         failure_code: string | null;
         updated_at: Date;
+        provider: string;
+        provider_payment_id: string | null;
         booking_status: PaymentStatusDto['bookingStatus'];
       }[]
     >`
-      SELECT p.id, p.status, p.amount_minor, p.currency, p.failure_code, p.updated_at, b.status AS booking_status
+      SELECT p.id, p.status, p.amount_minor, p.currency, p.failure_code, p.updated_at,
+             p.provider, p.provider_payment_id, b.status AS booking_status
       FROM payments p
       JOIN bookings b ON b.id = p.booking_id
       WHERE p.id = ${paymentId}::uuid AND b.reference = ${reference} AND b.user_id = ${user.id}::uuid`;
@@ -193,7 +197,7 @@ export class PaymentInitiationService {
       if (!booking) throw notFound();
       throw new AppError('PAYMENT_NOT_FOUND', HttpStatus.NOT_FOUND, 'Payment not found');
     }
-    return this.toDto(
+    const dto = this.toDto(
       {
         id: row.id,
         status: row.status,
@@ -204,6 +208,17 @@ export class PaymentInitiationService {
       },
       row.booking_status,
     );
+    // Waiting for the traveller (e.g. Stripe's card form): hand the browser what it needs.
+    // Fetched live from the provider, so the client secret is never stored by FlyGo.
+    if (
+      row.status === 'REQUIRES_ACTION' &&
+      row.provider_payment_id &&
+      row.provider === this.provider.name &&
+      this.provider.clientAction
+    ) {
+      dto.action = await this.provider.clientAction(row.provider_payment_id);
+    }
+    return dto;
   }
 
   private toDto(
@@ -224,6 +239,7 @@ export class PaymentInitiationService {
       failureCode: p.failureCode,
       bookingStatus,
       updatedAt: p.updatedAt.toISOString(),
+      action: null,
     };
   }
 }

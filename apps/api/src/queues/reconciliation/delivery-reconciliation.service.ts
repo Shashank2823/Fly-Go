@@ -1,7 +1,6 @@
-import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
-import type { Queue } from 'bullmq';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { JOB_DISPATCHER, type JobDispatcher } from '../../jobs/job-dispatcher';
 import { EmailMessagesRepository } from '../../modules/email/email-messages.repository';
 import { EmailService } from '../../modules/email/email.service';
 import { EmailJob, QueueName, TicketsJob } from '../queue-names';
@@ -14,7 +13,7 @@ const MAX_EMAIL_ATTEMPTS = 20;
 /**
  * Re-derives lost or failed work from the authoritative stores (docs §12.3): PostgreSQL says
  * which bookings are confirmed, so any confirmed booking without an issued ticket, or without
- * a SENT confirmation email, gets its job enqueued again. Queues are never trusted as durable.
+ * a SENT confirmation email, gets its job dispatched again. Queues are never trusted as durable.
  */
 @Injectable()
 export class DeliveryReconciliationService {
@@ -23,8 +22,7 @@ export class DeliveryReconciliationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emails: EmailMessagesRepository,
-    @InjectQueue(QueueName.Tickets) private readonly tickets: Queue,
-    @InjectQueue(QueueName.Email) private readonly email: Queue,
+    @Inject(JOB_DISPATCHER) private readonly jobs: JobDispatcher,
   ) {}
 
   async reconcileTickets(): Promise<number> {
@@ -43,11 +41,12 @@ export class DeliveryReconciliationService {
     });
     const bucket = Math.floor(now / (5 * 60_000));
     for (const t of stuck) {
-      await this.tickets.add(
-        TicketsJob.GenerateTicket,
-        { bookingId: t.bookingId },
-        { jobId: `reconcile-ticket-${t.id}-${bucket}` },
-      );
+      await this.jobs.dispatch({
+        queue: QueueName.Tickets,
+        name: TicketsJob.GenerateTicket,
+        data: { bookingId: t.bookingId },
+        jobId: `reconcile-ticket-${t.id}-${bucket}`,
+      });
     }
     if (stuck.length) this.logger.warn({ count: stuck.length }, 'Re-queued ticket generation');
     return stuck.length;
@@ -70,11 +69,12 @@ export class DeliveryReconciliationService {
     for (const b of confirmed.filter((x) => !sent.has(x.id))) {
       const doc = await this.emails.findByDedupeKey(EmailService.confirmationKey(b.reference));
       if (doc && doc.attempts.length >= MAX_EMAIL_ATTEMPTS) continue; // give up; stays visible as FAILED
-      await this.email.add(
-        EmailJob.SendBookingConfirmation,
-        { bookingId: b.id },
-        { jobId: `reconcile-email-${b.id}-${bucket}` },
-      );
+      await this.jobs.dispatch({
+        queue: QueueName.Email,
+        name: EmailJob.SendBookingConfirmation,
+        data: { bookingId: b.id },
+        jobId: `reconcile-email-${b.id}-${bucket}`,
+      });
       queued++;
     }
     if (queued) this.logger.warn({ count: queued }, 'Re-queued confirmation emails');

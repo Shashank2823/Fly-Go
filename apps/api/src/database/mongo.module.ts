@@ -1,4 +1,5 @@
 import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
+import * as os from 'node:os';
 import { type Db, MongoClient } from 'mongodb';
 import { AppConfig } from '../config/app-config';
 import { MongoIndexesService } from './mongo/mongo-indexes.service';
@@ -18,6 +19,9 @@ import { MONGO_CLIENT, MONGO_DB } from './mongo.tokens';
       useFactory: async (config: AppConfig): Promise<MongoClient> => {
         const client = new MongoClient(config.get('MONGODB_URI'), {
           appName: 'flygo',
+          // Driver 7 otherwise loads `os` via dynamic import(), which fails under Jest's CJS
+          // runtime and some serverless bundles (the handshake is then rejected).
+          runtimeAdapters: { os },
           serverSelectionTimeoutMS: 5_000,
           maxPoolSize: 20,
         });

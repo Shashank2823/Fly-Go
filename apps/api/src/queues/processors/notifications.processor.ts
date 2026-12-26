@@ -1,34 +1,20 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { type Job, UnrecoverableError } from 'bullmq';
-import type { NotificationType } from '../../database/mongo/collections';
-import { NotificationsService } from '../../modules/notifications/notifications.service';
-import { NotificationsJob, QueueName } from '../queue-names';
-
-interface NotificationJobData {
-  notificationType?: NotificationType;
-  userId?: string;
-  reference?: string | null;
-  eventId?: string;
-}
+import { Logger } from '@nestjs/common';
+import type { Job } from 'bullmq';
+import { JobHandlers } from '../../jobs/job-handlers.service';
+import { QueueName } from '../queue-names';
+import { runJob } from './run-job';
 
 /** In-app notifications. Exactly-once per (type, event) via the unique dedupeKey. */
 @Processor(QueueName.Notifications, { concurrency: 10 })
 export class NotificationsProcessor extends WorkerHost {
-  constructor(private readonly notifications: NotificationsService) {
+  private readonly logger = new Logger(NotificationsProcessor.name);
+
+  constructor(private readonly handlers: JobHandlers) {
     super();
   }
 
-  async process(job: Job<NotificationJobData>): Promise<boolean> {
-    if (job.name !== NotificationsJob.CreateNotification)
-      throw new UnrecoverableError(`Unknown notifications job: ${job.name}`);
-    const { notificationType, userId, reference, eventId } = job.data;
-    if (!notificationType || !userId || !eventId)
-      throw new UnrecoverableError('Incomplete notification job');
-    return this.notifications.create({
-      type: notificationType,
-      userId,
-      reference: reference ?? null,
-      eventId,
-    });
+  process(job: Job): Promise<unknown> {
+    return runJob(this.handlers, job, this.logger);
   }
 }

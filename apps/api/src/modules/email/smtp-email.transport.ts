@@ -10,12 +10,17 @@ export class SmtpEmailTransport implements EmailTransport, OnModuleDestroy {
 
   constructor(config: AppConfig) {
     this.from = config.get('MAIL_FROM');
+    const user = config.get('SMTP_USER');
+    const secure = config.get('SMTP_SECURE');
     this.transporter = nodemailer.createTransport({
       host: config.get('SMTP_HOST'),
       port: config.get('SMTP_PORT'),
-      secure: false,
-      // Mailpit speaks plain SMTP locally; production providers use TLS.
-      ignoreTLS: !config.isProduction,
+      secure,
+      // Real providers (Gmail, Brevo…) authenticate, and credentials must never travel in clear
+      // text: require STARTTLS. Local Mailpit has neither auth nor TLS.
+      ...(user
+        ? { auth: { user, pass: config.get('SMTP_PASS')! }, requireTLS: !secure }
+        : { ignoreTLS: !secure }),
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
       socketTimeout: 20_000,

@@ -14,11 +14,11 @@ import { StorageModule } from './infrastructure/storage/storage.module';
 import { EmailProcessor } from './queues/processors/email.processor';
 import { NotificationsProcessor } from './queues/processors/notifications.processor';
 import { TicketsProcessor } from './queues/processors/tickets.processor';
-import { DeliveryReconciliationService } from './queues/reconciliation/delivery-reconciliation.service';
 import { SeatInventoryModule } from './modules/seat-inventory/seat-inventory.module';
 import { MaintenanceProcessor } from './queues/processors/maintenance.processor';
 import { PaymentsProcessor } from './queues/processors/payments.processor';
-import { QueuesModule } from './queues/queues.module';
+import { JobHandlersModule } from './jobs/job-handlers.module';
+import { JobsModule } from './jobs/jobs.module';
 import { MaintenanceScheduler } from './queues/schedulers/maintenance.scheduler';
 
 /**
@@ -32,7 +32,8 @@ import { MaintenanceScheduler } from './queues/schedulers/maintenance.scheduler'
     DatabaseModule,
     MongoModule,
     RedisModule,
-    QueuesModule,
+    // The worker exists only in queue mode.
+    JobsModule.forRoot('queue'),
     AuditModule,
     OutboxModule,
     SeatInventoryModule,
@@ -41,6 +42,7 @@ import { MaintenanceScheduler } from './queues/schedulers/maintenance.scheduler'
     TicketsModule,
     EmailModule,
     NotificationsModule,
+    JobHandlersModule,
   ],
   providers: [
     MaintenanceProcessor,
@@ -49,7 +51,6 @@ import { MaintenanceScheduler } from './queues/schedulers/maintenance.scheduler'
     EmailProcessor,
     NotificationsProcessor,
     MaintenanceScheduler,
-    DeliveryReconciliationService,
   ],
 })
 export class WorkerModule {}

@@ -65,7 +65,11 @@ export class PaymentProcessingService {
           providerPaymentId: null,
           status: { in: ['INITIATED', 'PROCESSING'] },
         },
-        data: { providerPaymentId: result.providerPaymentId, status: 'PROCESSING' },
+        data: {
+          providerPaymentId: result.providerPaymentId,
+          // REQUIRES_ACTION: the provider waits for the traveller (Stripe: card form in the browser).
+          status: result.status === 'REQUIRES_ACTION' ? 'REQUIRES_ACTION' : 'PROCESSING',
+        },
       });
       await this.audit.record(
         {

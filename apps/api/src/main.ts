@@ -7,7 +7,11 @@ import { configureApp } from './bootstrap/configure-app';
 import { AppConfig } from './config/app-config';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+    // Keeps req.rawBody for webhook signature checks (Stripe signs the exact bytes).
+    rawBody: true,
+  });
   const config = app.get(AppConfig);
 
   app.useLogger(app.get(Logger));

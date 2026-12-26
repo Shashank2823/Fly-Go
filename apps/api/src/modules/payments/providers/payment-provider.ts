@@ -29,11 +29,25 @@ export interface ProviderPaymentState {
   failureCode?: string;
 }
 
+/** What the browser needs to finish a REQUIRES_ACTION payment (e.g. Stripe's Payment Element). */
+export interface ClientAction {
+  type: 'stripe_payment_element';
+  clientSecret: string;
+  publishableKey: string;
+}
+
 export interface PaymentProvider {
   readonly name: string;
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult>;
   getPayment(providerPaymentId: string): Promise<ProviderPaymentState | null>;
   refund(providerPaymentId: string, amountMinor: bigint, idempotencyKey: string): Promise<void>;
+  /** For REQUIRES_ACTION payments: the data the browser needs to collect and confirm them. */
+  clientAction?(providerPaymentId: string): Promise<ClientAction | null>;
+  /**
+   * Cancels a payment the traveller abandoned. Returns false when it can no longer be cancelled
+   * (it already succeeded or is processing) — the provider's own state then decides.
+   */
+  cancel?(providerPaymentId: string): Promise<boolean>;
 }
 
 /** Normalised provider event, as stored in payment_events (docs §11.3). */

@@ -13,8 +13,7 @@ export interface OutboxMessage {
 
 /**
  * Transactional outbox writer. Requires the caller's transaction so the event commits
- * atomically with the business change. The relay that publishes events to BullMQ lands in
- * Phase 6; until then events accumulate durably as PENDING.
+ * atomically with the business change; OutboxRelayService delivers it afterwards.
  */
 @Injectable()
 export class OutboxService {

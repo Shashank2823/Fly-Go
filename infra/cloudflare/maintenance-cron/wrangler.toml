@@ -1,0 +1,11 @@
+name = "flygo-maintenance-cron"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Every 5 minutes. The free plan allows a handful of cron triggers per account.
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+# Your deployed site, e.g. https://flygo.vercel.app (no trailing slash)
+FLYGO_URL = "https://<your-project>.vercel.app"

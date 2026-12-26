@@ -1,7 +1,33 @@
 import { defineConfig, devices } from '@playwright/test';
 import { API_PORT, e2eEnv, ROOT, WEB_PORT, WEB_URL } from './support/env';
 
-const env = e2eEnv();
+/** E2E_ASYNC_MODE=inline runs the production shape: serverless handler, no worker (see README). */
+const inline = process.env.E2E_ASYNC_MODE === 'inline';
+const env = {
+  ...e2eEnv(),
+  ...(inline ? { ASYNC_MODE: 'inline', CRON_SECRET: 'e2e-cron-secret-'.repeat(3) } : {}),
+};
+
+const apiServer = {
+  name: 'api',
+  command: inline ? 'node apps/e2e/support/serverless-server.cjs' : 'node apps/api/dist/main.js',
+  cwd: ROOT,
+  env,
+  url: `http://localhost:${API_PORT}/api/v1/health/ready`,
+  reuseExistingServer: false,
+  timeout: 60_000,
+  stdout: 'ignore' as const,
+  stderr: 'pipe' as const,
+};
+const workerServer = {
+  name: 'worker',
+  command: 'node apps/api/dist/worker.js',
+  cwd: ROOT,
+  env,
+  // No HTTP port: Playwright just launches it and stops it after the run.
+  stdout: 'ignore' as const,
+  stderr: 'pipe' as const,
+};
 
 /**
  * Full-stack browser tests: Chromium → Vite dev server (:5180) → API (:3100) → worker, all
@@ -30,27 +56,8 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
-    {
-      name: 'api',
-      command: 'node apps/api/dist/main.js',
-      cwd: ROOT,
-      env,
-      url: `http://localhost:${API_PORT}/api/v1/health/ready`,
-      reuseExistingServer: false,
-      timeout: 60_000,
-      stdout: 'ignore',
-      stderr: 'pipe',
-    },
-    {
-      name: 'worker',
-      command: 'node apps/api/dist/worker.js',
-      cwd: ROOT,
-      env,
-      // No HTTP port: Playwright just launches it (it is connected long before the web server
-      // has finished starting) and stops it after the run.
-      stdout: 'ignore',
-      stderr: 'pipe',
-    },
+    apiServer,
+    ...(inline ? [] : [workerServer]),
     {
       name: 'web',
       command: 'npm run dev -w @flygo/web',

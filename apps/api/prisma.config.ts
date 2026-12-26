@@ -14,6 +14,7 @@ export default defineConfig({
   },
   datasource: {
     url: env('DATABASE_URL'),
-    shadowDatabaseUrl: env('SHADOW_DATABASE_URL'),
+    // Only `prisma migrate dev` needs a shadow database; production builds don't set one.
+    shadowDatabaseUrl: process.env.SHADOW_DATABASE_URL,
   },
 });

@@ -15,7 +15,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     super({
       adapter: new PrismaPg({
         connectionString: config.get('DATABASE_URL'),
-        max: 10,
+        // Serverless runs many small instances: keep each one's pool small.
+        max: process.env.VERCEL ? 3 : 10,
         connectionTimeoutMillis: 5_000,
         // Guards against a forgotten lock or runaway query holding resources.
         statement_timeout: 15_000,

@@ -24,8 +24,12 @@ export default async function globalSetup(): Promise<void> {
   const pg = new Client({ connectionString: env.DATABASE_URL });
   await pg.connect();
   try {
+    // Enough days ahead, and every flight has its seats (a run can be cut off half-way).
     const { rows } = await pg.query<{ enough: boolean }>(
-      `SELECT coalesce(max(departure_at) > now() + make_interval(days => $1), false) AS enough
+      `SELECT coalesce(max(departure_at) > now() + make_interval(days => $1), false)
+              AND NOT EXISTS (SELECT 1 FROM flights f
+                               WHERE NOT EXISTS (SELECT 1 FROM flight_seats s WHERE s.flight_id = f.id))
+              AS enough
          FROM flights`,
       [MIN_SEEDED_DAYS],
     );

@@ -18,6 +18,8 @@ export const MaintenanceJob = {
   ReconcilePayments: 'reconcile-payments',
   ReconcileTickets: 'reconcile-tickets',
   RetryEmails: 'retry-failed-emails',
+  /** Keeps sample flights FLIGHT_SCHEDULE_DAYS ahead and prunes old unbooked ones. */
+  RollFlightSchedule: 'roll-flight-schedule',
 } as const;
 export type MaintenanceJob = (typeof MaintenanceJob)[keyof typeof MaintenanceJob];
 

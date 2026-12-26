@@ -1,9 +1,8 @@
-import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { Queue } from 'bullmq';
 import type Redis from 'ioredis';
 import { AppConfig } from '../../../config/app-config';
 import { REDIS_CLIENT } from '../../../infrastructure/redis/redis.module';
+import { JOB_DISPATCHER, type JobDispatcher } from '../../../jobs/job-dispatcher';
 import { PaymentsJob, QueueName } from '../../../queues/queue-names';
 import type {
   CreatePaymentInput,
@@ -22,7 +21,7 @@ export const isDeclineTestEmail = (email: string | null): boolean =>
 /**
  * DEVELOPMENT-ONLY gateway (refused in production by config validation). Behaves like a real
  * asynchronous gateway: accepts the payment as PROCESSING, then "calls our webhook" later by
- * enqueuing a delayed event that goes through the same ingestion path a real webhook would.
+ * dispatching a delayed event that goes through the same ingestion path a real webhook would.
  * Outcome is success unless MOCK_PAYMENT_OUTCOME=fail, or the booking's contact email has
  * "+decline" in its local part (e.g. asha+decline@example.com) — a per-payment test trigger in
  * the spirit of Stripe's decline test cards, used by the E2E suite. Its ledger lives in Redis so
@@ -35,7 +34,7 @@ export class MockPaymentProvider implements PaymentProvider {
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    @InjectQueue(QueueName.Payments) private readonly payments: Queue,
+    @Inject(JOB_DISPATCHER) private readonly jobs: JobDispatcher,
     private readonly config: AppConfig,
   ) {}
 
@@ -53,6 +52,7 @@ export class MockPaymentProvider implements PaymentProvider {
         amountMinor: input.amountMinor.toString(),
         currency: input.currency,
         outcome,
+        createdAt: Date.now(),
       }),
       'EX',
       LEDGER_TTL_SECONDS,
@@ -73,11 +73,13 @@ export class MockPaymentProvider implements PaymentProvider {
           mock: true,
         },
       };
-      await this.payments.add(
-        PaymentsJob.MockProviderEvent,
-        { ...event, providerCreatedAt: new Date().toISOString() },
-        { delay: this.config.get('MOCK_PAYMENT_DELAY_MS'), jobId: event.providerEventId },
-      );
+      await this.jobs.dispatch({
+        queue: QueueName.Payments,
+        name: PaymentsJob.MockProviderEvent,
+        data: { ...event, providerCreatedAt: new Date().toISOString() },
+        jobId: event.providerEventId,
+        delayMs: this.config.get('MOCK_PAYMENT_DELAY_MS'),
+      });
       this.logger.log(
         { paymentId: input.paymentId, providerPaymentId, outcome },
         'Mock payment accepted',
@@ -103,7 +105,21 @@ export class MockPaymentProvider implements PaymentProvider {
   async getPayment(providerPaymentId: string): Promise<ProviderPaymentState | null> {
     const raw = await this.redis.get(ledgerKey(providerPaymentId));
     if (!raw) return null;
-    const entry = JSON.parse(raw) as { status: ProviderPaymentState['status'] };
+    const entry = JSON.parse(raw) as {
+      status: ProviderPaymentState['status'];
+      outcome?: 'success' | 'fail';
+      createdAt?: number;
+    };
+    // Like a real gateway: once the "processing" time is long over, the outcome is final even
+    // if the simulated webhook was lost (e.g. a serverless instance stopped mid-way).
+    const overdue =
+      entry.createdAt !== undefined &&
+      Date.now() - entry.createdAt > this.config.get('MOCK_PAYMENT_DELAY_MS') + 30_000;
+    if (entry.status === 'PROCESSING' && overdue && entry.outcome) {
+      return entry.outcome === 'success'
+        ? { providerPaymentId, status: 'SUCCEEDED' }
+        : { providerPaymentId, status: 'FAILED', failureCode: 'card_declined' };
+    }
     return { providerPaymentId, status: entry.status };
   }
 

@@ -1,4 +1,5 @@
-import type { AirportCode } from './airports';
+/** IATA code of an airport created by the reference-data seed. */
+type AirportCode = string;
 
 export interface RouteSpec {
   a: AirportCode;

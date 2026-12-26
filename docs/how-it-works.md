@@ -2,8 +2,8 @@
 
 > A living guide. Each section has a **plain-language** explanation followed by the
 > **technical** detail and links to the exact code. Updated at the end of every phase.
-> Current state: **end of Phase 7** (search, seats, booking, payments, e-tickets, emails,
-> notifications, plus the automated test layers described in §7).
+> Current state: **end of Phase 8** (search, seats, booking, payments, e-tickets, emails,
+> notifications, the test layers in §7, and the production mode in §8).
 
 ---
 
@@ -372,3 +372,51 @@ None of them ever touch your own data: each layer has its own databases.
 - **Declines on demand** — the mock gateway declines any booking whose contact email contains
   `+decline` ([`mock-payment.provider.ts`](../apps/api/src/modules/payments/providers/mock-payment.provider.ts)),
   like Stripe's decline test cards. The mock is refused in production by config validation.
+
+## 8. Production mode — the same app without a worker
+
+**In plain words.** Locally, FlyGo has a separate background program (the worker) that sends
+emails, makes PDF tickets and tidies up. Free hosting can't keep such a program running, so in
+production the website's own server does those jobs itself, right after it answers each request.
+It's the same code doing the same work; only *who runs it* changes. A free scheduled job on
+Cloudflare knocks on a special address every five minutes to do the tidying-up the worker would
+have done on its timers. Payments use Stripe's test mode: you type a test card number into Stripe's
+own form, and Stripe tells FlyGo the result.
+
+**Technical detail.**
+
+| | `ASYNC_MODE=queue` (local) | `ASYNC_MODE=inline` (Vercel) |
+|---|---|---|
+| Who runs jobs | worker process (BullMQ processors) | the API process, after the response (`waitUntil`) |
+| Outbox delivery | relay job every 1 s → queue → processor | relay drained after each write request and webhook |
+| Periodic jobs | BullMQ job schedulers | `POST /internal/maintenance` from a Cloudflare cron (5 min) |
+| Retries | BullMQ back-off | outbox back-off + reconciliation on the next cron |
+
+- **One port, two adapters** — domain code only calls `JobDispatcher`
+  ([`job-dispatcher.ts`](../apps/api/src/jobs/job-dispatcher.ts));
+  [`QueueJobDispatcher`](../apps/api/src/jobs/queue-job-dispatcher.ts) adds BullMQ jobs,
+  [`InlineJobDispatcher`](../apps/api/src/jobs/inline-job-dispatcher.ts) runs them now.
+  [`JobsModule.forRoot(mode)`](../apps/api/src/jobs/jobs.module.ts) picks one when the app starts,
+  so inline mode never even opens BullMQ's Redis connections.
+- **One list of jobs** — [`JobHandlers`](../apps/api/src/jobs/job-handlers.service.ts) maps every
+  job name to its domain service; the BullMQ processors are three-line wrappers around it.
+- **Outbox with leases** — [`OutboxRelayService`](../apps/api/src/modules/outbox/outbox-relay.service.ts)
+  claims a batch by pushing `available_at` forward (`FOR UPDATE SKIP LOCKED`), delivers it outside
+  any transaction, then marks it published. A crash mid-way just lets the lease run out.
+- **After each request** — [`OutboxFlushInterceptor`](../apps/api/src/jobs/outbox-flush.interceptor.ts)
+  calls `flush()` after every POST/PUT/PATCH/DELETE (a no-op in queue mode).
+- **Stripe** — [`StripePaymentProvider`](../apps/api/src/modules/payments/providers/stripe-payment.provider.ts)
+  opens a PaymentIntent (payment `REQUIRES_ACTION`); the status endpoint hands the browser its
+  client secret (fetched live, never stored); the checkout page mounts Stripe's Payment Element
+  ([`StripeCardForm.tsx`](../apps/web/src/features/payments/StripeCardForm.tsx)); Stripe's signed
+  webhook ([`stripe-webhook.controller.ts`](../apps/api/src/modules/payments/stripe-webhook.controller.ts))
+  lands in the same payment inbox the mock uses. Card forms abandoned past the payment hold are
+  cancelled by reconciliation, releasing the seats.
+- **Rolling schedule** — [`FlightScheduleService`](../apps/api/src/modules/flights/schedule/flight-schedule.service.ts)
+  keeps `FLIGHT_SCHEDULE_DAYS` of flights ahead and deletes departed, never-booked flights, so a
+  0.5 GB database never fills up. Seat rows are created in batches of 100 flights.
+- **Serverless entry** — [`api/index.js`](../api/index.js) → [`serverless.ts`](../apps/api/src/serverless.ts)
+  builds the Nest app once per function instance; [`vercel.json`](../vercel.json) routes `/api/*`
+  to it and everything else to the React build, so the site and API share one origin (first-party
+  cookies, no CORS).
+

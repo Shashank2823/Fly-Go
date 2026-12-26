@@ -7,14 +7,15 @@
     "e2e": "npm run build -w @flygo/api && playwright test",
     "e2e:headed": "npm run build -w @flygo/api && playwright test --headed",
     "e2e:report": "playwright show-report",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "e2e:inline": "npm run build -w @flygo/api && E2E_ASYNC_MODE=inline playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "ioredis": "5.11.1",
-    "mongodb": "6.21.0",
+    "mongodb": "7.10.0",
     "pg": "8.23.1",
     "typescript": "5.9.3"
   }

@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
+import { asyncModeFromEnv } from './jobs/jobs.module';
 import { WorkerModule } from './worker.module';
 
 /**
@@ -7,6 +8,10 @@ import { WorkerModule } from './worker.module';
  * jobs), then Prisma, Mongo and Redis connections, on SIGTERM/SIGINT.
  */
 async function bootstrap(): Promise<void> {
+  if (asyncModeFromEnv() === 'inline') {
+    console.error('ASYNC_MODE=inline: the API runs background jobs itself — no worker needed.');
+    process.exit(1);
+  }
   const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
   app.enableShutdownHooks();

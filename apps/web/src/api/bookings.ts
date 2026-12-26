@@ -92,6 +92,21 @@ export interface PaymentStatus {
   failureCode: string | null;
   bookingStatus: BookingStatus;
   updatedAt: string;
+  /** Set while the payment waits for the traveller — e.g. Stripe's card form. */
+  action: { type: 'stripe_payment_element'; clientSecret: string; publishableKey: string } | null;
+}
+
+export interface PaymentConfig {
+  provider: 'mock' | 'stripe';
+  testMode: true;
+}
+
+export function usePaymentConfig() {
+  return useQuery({
+    queryKey: ['payments', 'config'],
+    queryFn: () => apiRequest<PaymentConfig>('/payments/config'),
+    staleTime: Infinity,
+  });
 }
 
 export interface CreateHoldInput {

@@ -4,7 +4,8 @@ A production-oriented flight booking platform: NestJS modular monolith + separat
 
 - Design: [docs/phase-1-system-design.md](docs/phase-1-system-design.md)
 - How it works (PostgreSQL vs Redis vs MongoDB, caching, where the code lives): [docs/how-it-works.md](docs/how-it-works.md)
-- Status: **Phase 7 (end-to-end tests, authorization audit, polish) complete.** Flights are sample data, not live airline inventory.
+- Deploying for free (Vercel, Neon, Upstash, Atlas, Stripe test mode, Cloudflare cron): [docs/deployment.md](docs/deployment.md)
+- Status: **Phase 8 (production mode: inline background jobs, Stripe test mode, serverless deployment) complete.** Flights are sample data, not live airline inventory.
 
 ## Layout
 
@@ -12,6 +13,8 @@ A production-oriented flight booking platform: NestJS modular monolith + separat
 apps/api        NestJS — HTTP API (src/main.ts) and worker (src/worker.ts), Prisma schema/migrations/seed
 apps/web        React + Vite + TypeScript SPA
 apps/e2e        Playwright end-to-end tests (real browser → web → API → worker)
+api             Vercel Function entry (production): loads the compiled NestJS app
+infra/cloudflare  Cloudflare Worker cron that calls the maintenance endpoint (production)
 infra/docker    docker-compose (Redis, MongoDB, Mailpit), Postgres bootstrap SQL, Mongo init
 scripts         env-init.sh, db-bootstrap.sh
 docs            design documents
@@ -64,6 +67,9 @@ npm run dev:web           # http://localhost:5173 (proxies /api to :3000)
 | `POST /bookings/:reference/payments` (requires `Idempotency-Key`, returns 202), `GET /bookings/:reference/payments/:paymentId` | signed in, own bookings only |
 | `GET /bookings/:reference/ticket` (inline PDF), `GET /bookings/:reference/ticket/download` | signed in, own bookings only |
 | `GET /notifications`, `PATCH /notifications/:id/read`, `POST /notifications/read-all` | signed in, own notifications only |
+| `GET /payments/config` | public — which gateway checkout shows (`mock` or `stripe`) |
+| `POST /payments/webhooks/stripe` | Stripe only — authenticated by the `Stripe-Signature` header |
+| `POST` or `GET /internal/maintenance` | external cron — `Authorization: Bearer $CRON_SECRET` (404 when unset) |
 | `GET /health/live`, `GET /health/ready` | public |
 | `GET /health/workers` | `queue:inspect` permission (admins) |
 
@@ -99,8 +105,14 @@ npm run lint
 npm test                  # unit tests (api + web)
 npm run test:int          # integration tests against flygo_test DB + Redis DB 15 (needs infra up)
 npm run test:e2e          # Playwright browser tests (needs infra up; see below)
+npm run test:e2e:inline   # same suite against the production shape: serverless handler, no worker
 npm run format:check
 ```
+
+Background work runs in one of two modes (`ASYNC_MODE`): `queue` (default — BullMQ + the
+worker process) or `inline` (production — no worker; the API runs the same job handlers itself
+after each request, and an external cron calls `/internal/maintenance`). Both are covered by the
+integration and end-to-end suites.
 
 Integration tests never touch development data: they migrate and truncate the `flygo_test`
 database and use Redis logical DB 15.

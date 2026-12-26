@@ -1,11 +1,12 @@
 import { CreditCard, Loader2, Lock, ShieldCheck, Smartphone } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../api/api-error';
 import {
   type CheckoutQuote,
   useBooking,
   useCheckout,
+  usePaymentConfig,
   usePaymentStatus,
   useStartPayment,
 } from '../api/bookings';
@@ -20,6 +21,17 @@ import { formatMoney } from '../lib/format';
 
 type Method = 'card' | 'wallet';
 
+// Stripe.js is only fetched when a Stripe payment actually needs the card form.
+const StripeCardForm = lazy(() => import('../features/payments/StripeCardForm'));
+
+function failureMessage(code: string | null | undefined): string {
+  if (code === 'abandoned')
+    return 'That payment wasn’t completed in time, so it was cancelled. You have not been charged.';
+  if (code && code !== 'payment_failed')
+    return 'Your payment was declined. You have not been charged — please try again.';
+  return 'The payment did not go through. You have not been charged — please try again.';
+}
+
 export function CheckoutPage() {
   const { reference = '' } = useParams();
   const ref = reference.toUpperCase();
@@ -32,6 +44,9 @@ export function CheckoutPage() {
   const [error, setError] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>('card');
   const payment = usePaymentStatus(ref, paymentId);
+  const isStripe = usePaymentConfig().data?.provider === 'stripe';
+  // Card details handed to Stripe; now waiting for its webhook to settle the payment.
+  const [sentToStripe, setSentToStripe] = useState(false);
   // One idempotency key per payment attempt (per price version): double-clicks and network
   // retries never create two payments; a new attempt after a decline gets a new key.
   const keys = useRef(new Map<number, string>());
@@ -76,14 +91,11 @@ export function CheckoutPage() {
     } else if (s === 'FAILED' || s === 'CANCELLED') {
       setOutcomeSeen(true);
       setPaymentId(null);
+      setSentToStripe(false);
       // That attempt is over: a retry is a new payment request and needs a fresh key
       // (reusing it would just replay the declined attempt).
       keys.current.clear();
-      setError(
-        payment.data?.failureCode === 'card_declined'
-          ? 'Your payment was declined. You have not been charged — please try again.'
-          : 'The payment did not go through. You have not been charged — please try again.',
-      );
+      setError(failureMessage(payment.data?.failureCode));
       void booking.refetch();
     }
   }, [
@@ -118,6 +130,9 @@ export function CheckoutPage() {
 
   const processing =
     !!paymentId || startPayment.isPending || (b.status === 'PAYMENT_PENDING' && !outcomeSeen);
+  // Stripe: the payment waits for the traveller to enter card details in Stripe's form.
+  const cardAction =
+    payment.data?.status === 'REQUIRES_ACTION' && !sentToStripe ? payment.data.action : null;
   const price =
     quote ??
     (b.price
@@ -194,71 +209,107 @@ export function CheckoutPage() {
             </p>
           </Card>
 
-          <Card>
-            <h3 className="font-bold">Payment method</h3>
-            <p className="mt-1 mb-4 flex items-center gap-1.5 text-xs text-muted">
-              <ShieldCheck className="size-3.5 text-teal-700" aria-hidden /> Demo checkout —
-              payments are simulated and no card details are needed.
-            </p>
-            <div
-              role="radiogroup"
-              aria-label="Payment method"
-              className="grid gap-2 sm:grid-cols-2"
-            >
-              {(
-                [
-                  { id: 'card', label: 'Credit or debit card', icon: CreditCard },
-                  { id: 'wallet', label: 'UPI / wallet', icon: Smartphone },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={method === id}
-                  disabled={processing}
-                  onClick={() => setMethod(id)}
-                  className={cn(
-                    'flex items-center gap-3 rounded-xl border p-3.5 text-left text-sm font-semibold',
-                    method === id
-                      ? 'border-navy-900 bg-navy-50'
-                      : 'border-line hover:border-navy-200',
-                  )}
+          {isStripe ? (
+            <Card>
+              <h3 className="font-bold">Payment method</h3>
+              <p className="mt-1 mb-4 flex items-center gap-1.5 text-xs text-muted">
+                <ShieldCheck className="size-3.5 text-teal-700" aria-hidden /> Secure payment by
+                Stripe, in test mode — no real money moves. Card details go straight to Stripe.
+              </p>
+              {cardAction && price ? (
+                <Suspense
+                  fallback={
+                    <div className="space-y-2">
+                      <Skeleton className="h-11" />
+                      <Skeleton className="h-11" />
+                    </div>
+                  }
                 >
-                  <span
-                    className={cn(
-                      'size-4 rounded-full border-2',
-                      method === id ? 'border-[5px] border-navy-900' : 'border-line',
-                    )}
+                  <StripeCardForm
+                    clientSecret={cardAction.clientSecret}
+                    publishableKey={cardAction.publishableKey}
+                    amount={price.total}
+                    returnUrl={`${window.location.origin}/book/${ref}/checkout`}
+                    onSubmitted={() => setSentToStripe(true)}
                   />
-                  <Icon className="size-4 text-navy-700" aria-hidden />
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div
-              className="mt-4 grid gap-3 rounded-xl bg-canvas p-4 text-sm text-muted sm:grid-cols-2"
-              aria-hidden
-            >
-              {method === 'card' ? (
-                <>
-                  <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono sm:col-span-2">
-                    •••• •••• •••• 4242
-                  </div>
-                  <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono">
-                    12 / 30
-                  </div>
-                  <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono">
-                    •••
-                  </div>
-                </>
+                </Suspense>
               ) : (
-                <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono sm:col-span-2">
-                  traveller@demo-upi
+                <div className="rounded-xl bg-canvas p-4 text-sm text-muted">
+                  <p>
+                    Test card: <span className="font-mono text-ink">4242 4242 4242 4242</span>, any
+                    future expiry date and any CVC. To see a decline, use{' '}
+                    <span className="font-mono text-ink">4000 0000 0000 0002</span>.
+                  </p>
                 </div>
               )}
-            </div>
-          </Card>
+            </Card>
+          ) : (
+            <Card>
+              <h3 className="font-bold">Payment method</h3>
+              <p className="mt-1 mb-4 flex items-center gap-1.5 text-xs text-muted">
+                <ShieldCheck className="size-3.5 text-teal-700" aria-hidden /> Demo checkout —
+                payments are simulated and no card details are needed.
+              </p>
+              <div
+                role="radiogroup"
+                aria-label="Payment method"
+                className="grid gap-2 sm:grid-cols-2"
+              >
+                {(
+                  [
+                    { id: 'card', label: 'Credit or debit card', icon: CreditCard },
+                    { id: 'wallet', label: 'UPI / wallet', icon: Smartphone },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={method === id}
+                    disabled={processing}
+                    onClick={() => setMethod(id)}
+                    className={cn(
+                      'flex items-center gap-3 rounded-xl border p-3.5 text-left text-sm font-semibold',
+                      method === id
+                        ? 'border-navy-900 bg-navy-50'
+                        : 'border-line hover:border-navy-200',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-4 rounded-full border-2',
+                        method === id ? 'border-[5px] border-navy-900' : 'border-line',
+                      )}
+                    />
+                    <Icon className="size-4 text-navy-700" aria-hidden />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div
+                className="mt-4 grid gap-3 rounded-xl bg-canvas p-4 text-sm text-muted sm:grid-cols-2"
+                aria-hidden
+              >
+                {method === 'card' ? (
+                  <>
+                    <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono sm:col-span-2">
+                      •••• •••• •••• 4242
+                    </div>
+                    <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono">
+                      12 / 30
+                    </div>
+                    <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono">
+                      •••
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-line bg-surface px-3 py-2.5 font-mono sm:col-span-2">
+                    traveller@demo-upi
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
         </div>
 
         <aside className="lg:sticky lg:top-24 lg:self-start">
@@ -279,7 +330,12 @@ export function CheckoutPage() {
               </div>
             ) : null}
 
-            {processing ? (
+            {cardAction ? (
+              <div className="flex items-center gap-3 rounded-xl bg-navy-50 p-4 text-sm text-navy-900">
+                <CreditCard className="size-5 shrink-0" aria-hidden />
+                <p>Enter your card details to finish paying. Your seats stay held meanwhile.</p>
+              </div>
+            ) : processing ? (
               <div
                 role="status"
                 className="flex items-center gap-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-700"
@@ -294,7 +350,8 @@ export function CheckoutPage() {
               </div>
             ) : (
               <Button size="lg" className="w-full" disabled={!price} onClick={() => void pay()}>
-                <Lock className="size-4" aria-hidden /> Complete payment
+                <Lock className="size-4" aria-hidden />
+                {isStripe ? 'Continue to card payment' : 'Complete payment'}
                 {price ? ` · ${formatMoney(price.total)}` : ''}
               </Button>
             )}

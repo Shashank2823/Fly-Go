@@ -1,3 +1,4 @@
+import type { Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type Redis from 'ioredis';
@@ -14,9 +15,12 @@ export interface TestContext {
 }
 
 /** Boots the real AppModule with the production HTTP pipeline against test resources. */
-export async function createTestApp(): Promise<TestContext> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: ['error'] });
+export async function createTestApp(rootModule: Type = AppModule): Promise<TestContext> {
+  const moduleRef = await Test.createTestingModule({ imports: [rootModule] }).compile();
+  const app = moduleRef.createNestApplication<NestExpressApplication>({
+    logger: ['error'],
+    rawBody: true,
+  });
   configureApp(app);
   await app.init();
   return { app, prisma: app.get(PrismaService), redis: app.get(REDIS_CLIENT) };
