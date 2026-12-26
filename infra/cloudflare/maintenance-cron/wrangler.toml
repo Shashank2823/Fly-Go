@@ -1,6 +1,8 @@
 name = "flygo-maintenance-cron"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+# Runs on its schedule only: no public URL (nothing to call or abuse).
+workers_dev = false
 
 # Every 30 minutes: a safety net (bookings are processed right after each request anyway).
 # More often would keep Neon's free database awake around the clock (it sleeps after 5 idle
