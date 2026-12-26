@@ -10,7 +10,7 @@ FlyGo runs in production on free plans only — it is a portfolio demo, not a co
 | MongoDB | **Atlas** M0 | Ticket snapshots, email history, notifications |
 | Payments | Demo gateway now; **Stripe** test mode next release | Demo: every payment succeeds. Stripe live keys are refused |
 | Email | **Gmail** SMTP (app password) or Brevo | |
-| Scheduled jobs | **Cloudflare** Worker Cron Trigger (or cron-job.org) | Calls the maintenance endpoint every 5 min |
+| Scheduled jobs | **Cloudflare** Worker Cron Trigger (or cron-job.org) | Calls the maintenance endpoint every 30 min |
 
 ## How production differs from local
 
@@ -21,7 +21,7 @@ Same code, chosen by environment variables — there is no separate production b
   outbox itself, in the background (`waitUntil`), running the **same job handlers** the worker
   runs locally (`apps/api/src/jobs/job-handlers.service.ts`).
 - The worker's periodic jobs (reconciliation, hold expiry, re-delivery, rolling flight schedule)
-  run when the external cron calls `POST /api/v1/internal/maintenance` with
+  run when the external cron (every 30 min — more often would keep Neon's free database from sleeping) calls `POST /api/v1/internal/maintenance` with
   `Authorization: Bearer $CRON_SECRET`. A daily Vercel Cron (in `vercel.json`) is a backup.
 - Payments, current release: `PAYMENTS_PROVIDER=mock` with `ALLOW_MOCK_PAYMENTS_IN_PRODUCTION=true`
   — the demo gateway; every payment succeeds ~1.5 s after "Complete payment", through the full
@@ -109,7 +109,7 @@ npx wrangler deploy
 Cloudflare → Workers → `flygo-maintenance-cron` → Logs shows each run's summary.
 
 **No-CLI alternative:** at cron-job.org (free) create a job for
-`https://<site>/api/v1/internal/maintenance`, every 5 minutes, method POST, with the header
+`https://<site>/api/v1/internal/maintenance`, every 30 minutes, method POST, with the header
 `Authorization: Bearer <CRON_SECRET>`.
 
 ## Trying it

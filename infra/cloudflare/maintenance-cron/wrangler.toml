@@ -2,10 +2,12 @@ name = "flygo-maintenance-cron"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 
-# Every 5 minutes. The free plan allows a handful of cron triggers per account.
+# Every 30 minutes: a safety net (bookings are processed right after each request anyway).
+# More often would keep Neon's free database awake around the clock (it sleeps after 5 idle
+# minutes) and use up its monthly compute allowance.
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/30 * * * *"]
 
 [vars]
 # Your deployed site, e.g. https://flygo.vercel.app (no trailing slash)
-FLYGO_URL = "https://<your-project>.vercel.app"
+FLYGO_URL = "https://fly-go-sigma.vercel.app"

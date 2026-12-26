@@ -1,5 +1,5 @@
 /**
- * FlyGo maintenance cron (Cloudflare Workers, free plan). Every few minutes it calls the API's
+ * FlyGo maintenance cron (Cloudflare Workers, free plan). Every 30 minutes it calls the API's
  * maintenance endpoint, which runs the safety-net jobs a worker process would run locally:
  * payment reconciliation, hold expiry, ticket/email re-delivery, the rolling flight schedule,
  * and draining the outbox. Waiting on the network doesn't count towards the CPU limit.
